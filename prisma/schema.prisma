@@ -1,0 +1,131 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum TransactionType {
+  income
+  expense
+}
+
+/// Payment providers we accept webhooks from. Matches flair-backend's
+/// public.payment_provider enum; only `razorpay` is wired up today.
+enum PaymentProvider {
+  razorpay
+  apple_iap
+  google_play
+}
+
+/// Tracks the lifecycle of a Razorpay payment order.
+/// created  → order made, user hasn't paid yet
+/// paid     → payment verified by backend (HMAC check passed)
+/// failed   → payment failed or was cancelled by user
+enum PaymentStatus {
+  created
+  paid
+  failed
+}
+
+/// An account holder. Each user only sees their own transactions/payments;
+/// categories stay shared across everyone (see Category below).
+model User {
+  id           String        @id @default(uuid())
+  email        String        @unique
+  passwordHash String        @map("password_hash")
+  fullName     String?       @map("full_name")
+  transactions Transaction[]
+  payments     Payment[]
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+/// Raw log of every inbound payment-provider webhook, stored before we act on
+/// it. `provider_event_id` + `provider` is de-duplicated via a unique
+/// constraint so retried deliveries are safe to re-process.
+model WebhookEvent {
+  id              String          @id @default(uuid())
+  provider        PaymentProvider
+  eventType       String          @map("event_type")
+  providerEventId String?         @map("provider_event_id")
+  payload         Json
+  processed       Boolean         @default(false)
+  processedAt     DateTime?       @map("processed_at")
+  errorMessage    String?         @map("error_message")
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@unique([provider, providerEventId], map: "uq_webhook_event")
+  @@index([processed], map: "idx_webhook_events_unprocessed")
+  @@map("webhook_events")
+}
+
+/// Fixed set of spending/income categories. Matches lib/features/expenses/domain/entities/category.dart
+/// (AppCategories) in the Flutter app — seeded once via prisma/seed.ts, not user-editable.
+model Category {
+  id            String            @id
+  label         String
+  icon          String
+  color         String
+  allowedTypes  TransactionType[]
+  transactions  Transaction[]
+
+  @@map("categories")
+}
+
+/// Records a Razorpay payment order. Created when user initiates a payment.
+/// On success, a Transaction is auto-created and linked back here.
+model Payment {
+  id                String        @id @default(uuid())
+  /// The order_id returned by Razorpay when we create an order
+  razorpayOrderId   String        @unique @map("razorpay_order_id")
+  /// Amount in rupees (we store human-readable; we send paise to Razorpay)
+  amount            Decimal       @db.Decimal(12, 2)
+  currency          String        @default("INR")
+  status            PaymentStatus @default(created)
+  /// Which category this payment should be logged under
+  categoryId        String        @map("category_id")
+  note              String        @default("")
+  /// Filled in after user completes payment (from Razorpay callback)
+  razorpayPaymentId String?       @map("razorpay_payment_id")
+  /// HMAC signature sent by Razorpay — we store it for audit trail
+  razorpaySignature String?       @map("razorpay_signature")
+  /// The expense transaction auto-created after successful payment
+  transaction       Transaction?
+  userId            String        @map("user_id")
+  user              User          @relation(fields: [userId], references: [id])
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  @@index([razorpayOrderId])
+  @@index([status])
+  @@index([userId])
+  @@map("payments")
+}
+
+model Transaction {
+  id         String           @id @default(uuid())
+  amount     Decimal          @db.Decimal(12, 2)
+  type       TransactionType
+  date       DateTime
+  note       String           @default("")
+  categoryId String           @map("category_id")
+  category   Category         @relation(fields: [categoryId], references: [id])
+  /// If this transaction was created from a Razorpay payment, this links back to it
+  paymentId  String?          @unique @map("payment_id")
+  payment    Payment?         @relation(fields: [paymentId], references: [id])
+  userId     String           @map("user_id")
+  user       User             @relation(fields: [userId], references: [id])
+  createdAt  DateTime         @default(now()) @map("created_at")
+  updatedAt  DateTime         @updatedAt @map("updated_at")
+
+  @@index([date])
+  @@index([categoryId])
+  @@index([userId])
+  @@map("transactions")
+}

@@ -1,5 +1,9 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // node:20-alpine (Alpine 3.23+) only ships OpenSSL 3.x — no libssl.so.1.1.
+  // Without an explicit target, Prisma's auto-detection defaults to the
+  // openssl-1.1 musl engine, which fails to load at runtime on this image.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
 }
 
 datasource db {

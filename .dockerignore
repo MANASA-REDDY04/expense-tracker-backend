@@ -1,0 +1,26 @@
+# Dependencies
+node_modules
+
+# Compiled output (rebuilt inside Docker)
+dist
+
+# Environment secrets — never bake these into the image
+.env
+.env.*
+!.env.example
+
+# Git
+.git
+.gitignore
+
+# Logs
+*.log
+logs/
+
+# Dev tooling
+README.md
+docs/
+
+# OS
+.DS_Store
+Thumbs.db

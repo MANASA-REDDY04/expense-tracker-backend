@@ -1,3 +1,14 @@
+/**
+ * @deprecated
+ * This long-polling worker has been superseded by the AWS Lambda function in `lambda/`.
+ *
+ * The Lambda is triggered automatically by SQS Event Source Mapping — no always-on
+ * process is needed. See `lambda/src/handler.ts` for the replacement implementation
+ * and `lambda/build.mjs` for how to build and deploy it.
+ *
+ * This file is kept for local development fallback only. You can safely delete it
+ * once the Lambda is confirmed working in production.
+ */
 import { ReceiveMessageCommand, DeleteMessageCommand } from '@aws-sdk/client-sqs';
 import { sqs } from './lib/sqs.js';
 import { env } from './config/env.js';

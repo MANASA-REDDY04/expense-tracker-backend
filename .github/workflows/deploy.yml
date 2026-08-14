@@ -37,7 +37,35 @@ jobs:
           docker push $ECR_REGISTRY/$IMAGE_NAME:latest
           docker push $ECR_REGISTRY/$IMAGE_NAME:${{ github.sha }}
 
-      # ── 5. Deploy to EC2 via SSH ──────────────────────────────────────────
+      # ── 5. Write env vars to EC2 .env.production ─────────────────────────
+      - name: Update .env.production on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host:     ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key:      ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            # Append/update SNS budget alert vars in .env.production
+            # Using sed to replace if exists, or appending if not
+            FILE=/home/ubuntu/.env.production
+
+            update_or_append() {
+              local key=$1
+              local val=$2
+              if grep -q "^${key}=" "$FILE" 2>/dev/null; then
+                sed -i "s|^${key}=.*|${key}=${val}|" "$FILE"
+              else
+                echo "${key}=${val}" >> "$FILE"
+              fi
+            }
+
+            update_or_append SNS_BUDGET_ALERT_TOPIC_ARN "${{ secrets.SNS_BUDGET_ALERT_TOPIC_ARN }}"
+            update_or_append MONTHLY_BUDGET_LIMIT       "${{ secrets.MONTHLY_BUDGET_LIMIT }}"
+            update_or_append BUDGET_ALERT_THRESHOLD_PERCENT "${{ secrets.BUDGET_ALERT_THRESHOLD_PERCENT }}"
+
+            echo "✅ .env.production updated"
+
+      # ── 6. Deploy to EC2 via SSH ──────────────────────────────────────────
       - name: Deploy to EC2
         uses: appleboy/ssh-action@v1.0.3
         with:

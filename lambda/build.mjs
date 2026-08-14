@@ -1,18 +1,28 @@
 /**
  * build.mjs
  *
- * Bundles the Lambda handler into a single file and zips it for upload to AWS.
+ * Bundles ALL Lambda handlers into individual files and zips them for AWS upload.
+ *
+ * Handlers:
+ *   handler.ts              → dist/handler.js          (SQS email worker)
+ *   weekly-summary.handler.ts → dist/weekly-summary.js  (EventBridge weekly digest)
  *
  * Usage:
- *   node build.mjs            → produces dist/handler.js + dist/lambda.zip
+ *   node build.mjs
  *
- * The resulting lambda.zip can be uploaded directly to:
- *   AWS Console → Lambda → your function → Code → Upload from → .zip file
+ * Upload instructions per Lambda:
  *
- * Or deployed via AWS CLI:
- *   aws lambda update-function-code \
- *     --function-name expense-tracker-email-worker \
- *     --zip-file fileb://dist/lambda.zip
+ *   expense-tracker-email-worker (SQS):
+ *     aws lambda update-function-code \
+ *       --function-name expense-tracker-email-worker \
+ *       --zip-file fileb://dist/lambda.zip
+ *     Handler: handler.handler
+ *
+ *   expense-tracker-weekly-summary (EventBridge):
+ *     aws lambda update-function-code \
+ *       --function-name expense-tracker-weekly-summary \
+ *       --zip-file fileb://dist/weekly-summary.zip
+ *     Handler: weekly-summary.handler
  */
 
 import esbuild from 'esbuild';
@@ -22,53 +32,72 @@ import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const distDir = resolve(__dirname, 'dist');
-
-// ── 1. Bundle ─────────────────────────────────────────────────────────────────
-// IMPORTANT: format must be 'cjs' — nodemailer is a CommonJS module that uses
-// dynamic require() internally. Bundling as ESM causes:
-//   "Dynamic require of 'events' is not supported"
-console.log('🔨 Bundling handler with esbuild (CJS format)...');
+const distDir   = resolve(__dirname, 'dist');
 
 mkdirSync(distDir, { recursive: true });
 
-await esbuild.build({
-  entryPoints: [resolve(__dirname, 'src/handler.ts')],
-  bundle: true,
-  platform: 'node',
-  target: 'node20',
-  format: 'cjs',           // CJS — nodemailer uses require() internally
-  outfile: resolve(distDir, 'handler.js'),
-  external: [],
-  minify: false,           // keep readable for CloudWatch debugging
-  sourcemap: false,
-  logLevel: 'info',
-});
-
-console.log('✅ Bundle written to dist/handler.js');
-
-// ── 2. Zip ────────────────────────────────────────────────────────────────────
-console.log('📦 Creating lambda.zip...');
-
-const zipPath = resolve(distDir, 'lambda.zip');
-
-try {
-  if (process.platform === 'win32') {
-    execSync(
-      `powershell -Command "Compress-Archive -Force -Path '${distDir}\\handler.js' -DestinationPath '${zipPath}'"`,
-    );
-  } else {
-    execSync(`cd "${distDir}" && zip -r lambda.zip handler.js`);
+// ── Helper: zip a single file ─────────────────────────────────────────────────
+function zipFile(jsFile, zipFile) {
+  try {
+    if (process.platform === 'win32') {
+      execSync(
+        `powershell -Command "Compress-Archive -Force -Path '${jsFile}' -DestinationPath '${zipFile}'"`,
+      );
+    } else {
+      const base = jsFile.split('/').pop();
+      execSync(`cd "${distDir}" && zip -r ${zipFile} ${base}`);
+    }
+    console.log(`✅ Created ${zipFile}`);
+  } catch (err) {
+    console.warn(`⚠️  Could not create zip automatically: ${err.message}`);
+    console.warn('   Manually zip the .js file and upload to AWS.');
   }
-  console.log(`✅ lambda.zip created at dist/lambda.zip`);
-} catch (err) {
-  console.warn('⚠️  Could not create zip automatically:', err.message);
-  console.warn('   Manually zip dist/handler.js and upload to AWS.');
 }
 
-console.log('\n🚀 Build complete! Next steps:');
-console.log('   1. Go to AWS Console → Lambda → expense-tracker-email-worker');
-console.log('   2. Code tab → Upload from → .zip file → select dist/lambda.zip');
-console.log('   3. Runtime settings → Handler: handler.handler');
-console.log('   4. Configure env vars (see lambda/.env.example)');
-console.log('   5. Add SQS trigger with Report batch item failures enabled');
+// ── 1. Bundle handler.ts (SQS email worker) ───────────────────────────────────
+console.log('\n🔨 [1/2] Bundling handler.ts (SQS email worker)...');
+
+await esbuild.build({
+  entryPoints: [resolve(__dirname, 'src/handler.ts')],
+  bundle:      true,
+  platform:    'node',
+  target:      'node20',
+  format:      'cjs',       // nodemailer uses require() internally
+  outfile:     resolve(distDir, 'handler.js'),
+  external:    [],
+  minify:      false,
+  sourcemap:   false,
+  logLevel:    'info',
+});
+
+console.log('✅ dist/handler.js written');
+console.log('📦 Zipping handler.js...');
+zipFile(resolve(distDir, 'handler.js'), resolve(distDir, 'lambda.zip'));
+
+// ── 2. Bundle weekly-summary.handler.ts (EventBridge) ────────────────────────
+console.log('\n🔨 [2/2] Bundling weekly-summary.handler.ts (EventBridge weekly digest)...');
+
+await esbuild.build({
+  entryPoints: [resolve(__dirname, 'src/weekly-summary.handler.ts')],
+  bundle:      true,
+  platform:    'node',
+  target:      'node20',
+  format:      'cjs',
+  outfile:     resolve(distDir, 'weekly-summary.js'),
+  external:    [],
+  minify:      false,
+  sourcemap:   false,
+  logLevel:    'info',
+});
+
+console.log('✅ dist/weekly-summary.js written');
+console.log('📦 Zipping weekly-summary.js...');
+zipFile(resolve(distDir, 'weekly-summary.js'), resolve(distDir, 'weekly-summary.zip'));
+
+// ── Done ──────────────────────────────────────────────────────────────────────
+console.log('\n🚀 Build complete! Zips produced:');
+console.log('   dist/lambda.zip          → upload to: expense-tracker-email-worker');
+console.log('                               Handler: handler.handler');
+console.log('   dist/weekly-summary.zip  → upload to: expense-tracker-weekly-summary');
+console.log('                               Handler: weekly-summary.handler');
+console.log('\nSee docs/sns-eventbridge-setup.md for full AWS Console setup steps.');

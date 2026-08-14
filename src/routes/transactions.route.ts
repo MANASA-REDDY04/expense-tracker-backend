@@ -7,6 +7,7 @@ import {
   updateTransactionSchema,
 } from '../schemas/transaction.schema.js';
 import * as transactionService from '../services/transaction.service.js';
+import { checkAndAlertBudget } from '../services/budget-alert.service.js';
 import { authenticate } from '../hooks/authenticate.js';
 
 export async function transactionRoutes(app: FastifyInstance) {
@@ -28,6 +29,15 @@ export async function transactionRoutes(app: FastifyInstance) {
     const body = createTransactionSchema.parse(request.body);
     try {
       const transaction = await transactionService.createTransaction(request.user.sub, body);
+
+      // Fire-and-forget budget alert check (only for expenses).
+      // We do NOT await so that a slow/failed SNS publish never delays the
+      // API response or rolls back the just-created transaction.
+      if (body.type === 'expense') {
+        checkAndAlertBudget(request.user.sub)
+          .catch(() => { /* already logged inside the service */ });
+      }
+
       return reply.code(201).send(transaction);
     } catch (err) {
       if (err instanceof PrismaClientKnownRequestError && err.code === 'P2003') {

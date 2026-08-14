@@ -1,9 +1,13 @@
 import type { SQSHandler, SQSBatchResponse } from 'aws-lambda';
-import { sendPaymentReceiptEmail } from './email.service.js';
-import type { PaymentReceiptEmailJob } from './types.js';
+import { sendPaymentReceiptEmail, sendWeeklySummaryEmail } from './email.service.js';
+import type { EmailJob } from './types.js';
 
 /**
  * AWS Lambda handler triggered by SQS Event Source Mapping.
+ *
+ * Handles two job types dispatched into the same queue:
+ *   - payment_receipt  → sent by email-queue.service.ts after a payment succeeds
+ *   - weekly_summary   → sent by the weekly-summary Lambda triggered by EventBridge
  *
  * AWS automatically:
  *   - Polls the SQS queue (long-poll, configurable batch size)
@@ -11,12 +15,6 @@ import type { PaymentReceiptEmailJob } from './types.js';
  *   - Deletes messages from the queue after a successful invocation
  *   - Re-drives only the FAILED records (via batchItemFailures) to the DLQ
  *     — the rest of the batch is deleted normally
- *
- * This replaces the manual long-polling loop in worker.ts. Key advantages:
- *   - No always-on process needed (zero idle cost)
- *   - Partial-batch failure support: if 1 of 10 messages fails, only that 1
- *     is retried — not the whole batch (requires ReportBatchItemFailures on the ESM)
- *   - Auto-scaling: AWS spins up more Lambda instances as queue depth grows
  */
 export const handler: SQSHandler = async (event): Promise<SQSBatchResponse> => {
   console.log(`Processing SQS batch of ${event.Records.length} record(s)`);
@@ -25,22 +23,31 @@ export const handler: SQSHandler = async (event): Promise<SQSBatchResponse> => {
 
   for (const record of event.Records) {
     try {
-      const job = JSON.parse(record.body) as PaymentReceiptEmailJob;
+      const job = JSON.parse(record.body) as EmailJob;
 
-      console.log({ paymentId: job.paymentId, email: job.email, messageId: record.messageId }, 'Sending payment receipt email');
+      // Dispatch to the correct sender based on jobType.
+      // Messages without a jobType are treated as payment_receipt for
+      // backward compatibility with any messages already in the queue.
+      const jobType = job.jobType ?? 'payment_receipt';
 
-      await sendPaymentReceiptEmail(job);
-
-      console.log({ paymentId: job.paymentId }, 'Payment receipt email sent successfully');
+      if (jobType === 'weekly_summary') {
+        console.log({ email: job.email, messageId: record.messageId }, 'Sending weekly summary email');
+        await sendWeeklySummaryEmail(job as import('./types.js').WeeklySummaryEmailJob);
+        console.log({ email: job.email }, 'Weekly summary email sent successfully');
+      } else {
+        const receiptJob = job as import('./types.js').PaymentReceiptEmailJob;
+        console.log({ paymentId: receiptJob.paymentId, email: receiptJob.email, messageId: record.messageId }, 'Sending payment receipt email');
+        await sendPaymentReceiptEmail(receiptJob);
+        console.log({ paymentId: receiptJob.paymentId }, 'Payment receipt email sent successfully');
+      }
     } catch (err) {
       // Log the failure but do NOT throw — throwing would fail the entire batch.
       // Instead, report this record's messageId as a failed item so AWS re-drives
       // only this message after its visibility timeout expires.
-      console.error({
-        err,
-        messageId: record.messageId,
-        body: record.body,
-      }, 'Failed to process SQS record — will be retried or sent to DLQ');
+      console.error(
+        { err, messageId: record.messageId, body: record.body },
+        'Failed to process SQS record — will be retried or sent to DLQ',
+      );
 
       batchItemFailures.push({ itemIdentifier: record.messageId });
     }

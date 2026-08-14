@@ -35,6 +35,19 @@ export const env = cleanEnv(process.env, {
   AWS_REGION: str({ default: 'ap-south-1' }),
   SQS_PAYMENT_EMAIL_QUEUE_URL: str({ default: '' }),
 
+  // ── AWS SNS (budget alert notifications) ─────────────────────────────────
+  // Publish to this topic when a user's monthly expenses cross the alert
+  // threshold. Left optional so the app runs without SNS during local dev.
+  // Create with: aws sns create-topic --name expense-budget-alerts
+  SNS_BUDGET_ALERT_TOPIC_ARN: str({ default: '' }),
+
+  // Monthly budget cap in rupees (whole number). When total monthly expenses
+  // reach BUDGET_ALERT_THRESHOLD_PERCENT % of this value, an SNS alert fires.
+  MONTHLY_BUDGET_LIMIT: str({ default: '10000' }),
+
+  // Percentage of the budget at which the alert triggers (0-100).
+  BUDGET_ALERT_THRESHOLD_PERCENT: str({ default: '80' }),
+
   // ── SMTP (used by the worker to actually send the queued emails) ─────────
   // Same var names as flair-backend, so credentials/setup carry over.
   SMTP_SERVER: str({ default: '' }),
